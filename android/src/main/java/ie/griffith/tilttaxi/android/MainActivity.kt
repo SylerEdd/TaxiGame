@@ -24,10 +24,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import ie.griffith.tilttaxi.R
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 
 private const val HOME = "home"
 private const val DIFFICULTY = "difficulty"
 private const val SETTINGS = "settings"
+private const val RESULTS = "results"
 
 class MainActivity : ComponentActivity(){
     override fun onCreate(savedInstanceState: Bundle?){
@@ -36,20 +42,31 @@ class MainActivity : ComponentActivity(){
 
         setContent {
             MaterialTheme{
-                TaxiNavigation(
-                    onPlay = {
-                        startActivity(Intent(this, AndroidLauncher::class.java))
-                    }
-                )
+                TaxiNavigation()
             }
         }
     }
 }
 
 @Composable
-private fun TaxiNavigation(onPlay: () -> Unit){
+private fun TaxiNavigation(){
     val navController = rememberNavController()
     val context = LocalContext.current
+    var lastRun by rememberSaveable{mutableStateOf<Bundle?>(null)}
+    val gameLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { reply ->
+        if(reply.resultCode == Activity.RESULT_OK){
+            reply.data?.extras?.let{summary ->
+                lastRun = Bundle(summary)
+                navController.navigate(RESULTS){ launchSingleTop = true}
+            }
+        }
+    }
+
+    val play: () -> Unit = {
+        gameLauncher.launch(Intent(context, AndroidLauncher::class.java))
+    }
     val settings = remember(context){
         SettingsStore(context)
     }
@@ -77,6 +94,20 @@ private fun TaxiNavigation(onPlay: () -> Unit){
                 .fillMaxSize()
                 .safeDrawingPadding()
         ){
+            composable(RESULTS){
+                lastRun?.let{summary ->
+                    ResultsScreen(
+                        summary = summary,
+                        onPlayAgain = play,
+                        onHome = {navController.popBackStack(HOME, false)},
+                        onDifficulty = {
+                            navController.navigate(DIFFICULTY){
+                                popUpTo(HOME)
+                            }
+                        }
+                    )
+                }
+            }
             composable(HOME) {
                 HomeScreen(
                     selection = stringResource(
@@ -85,7 +116,7 @@ private fun TaxiNavigation(onPlay: () -> Unit){
                         stringResource(R.string.difficulty_standard_taxi),
                         trafficOptions[trafficIndex]
                     ),
-                    onPlay = onPlay,
+                    onPlay = play,
                     onDifficulty = {navController.navigate(DIFFICULTY)},
                     onSettings = {navController.navigate(SETTINGS)}
                 )

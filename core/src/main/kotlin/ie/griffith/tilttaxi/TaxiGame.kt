@@ -35,11 +35,17 @@ private const val CRAWL_SPEED = 2.5f
 private const val SCORE_SPEED = 9f
 private const val CAR_SCALE = 1.15f
 
+fun interface RunResultListener{
+    fun onRunFinished(score: Int, pickedUp: Int, droppedOff: Int, satisfaction: Int)
+}
+
 class TaxiGame(
     private val busyTraffic: Boolean,
     private val useTilt: Boolean,
     private val sensitivity: Int,
-    private val flipPedals: Boolean
+    private val flipPedals: Boolean,
+    private val nightCity: Boolean,
+    private val resultListener: RunResultListener
 ) : ApplicationAdapter() {
     private class StreetPiece(
         val instance: ModelInstance,
@@ -80,6 +86,9 @@ class TaxiGame(
     private var score = 0f
     private var bayTime = 0f
     private var deliveredFares = 0
+    private var pickedUp = 0
+    private var passengerSeconds = 0f
+    private var satisfactionTotal = 0
     private var tiltNeutral: Float? = null
     private var filteredTilt = 0f
     private var passengerOnboard = false
@@ -97,8 +106,13 @@ class TaxiGame(
         camera.far = 130f
 
         lighting = Environment().apply {
-            set(ColorAttribute(ColorAttribute.AmbientLight, 0.6f, 0.6f, 0.65f, 1f))
-            add(DirectionalLight().set(0.9f, 0.85f, 0.75f, -1f, -1.5f, -0.5f))
+            if(nightCity){
+                set(ColorAttribute(ColorAttribute.AmbientLight, 0.27f, 0.30f, 0.43f, 1f))
+                add(DirectionalLight().set(0.32f, 0.40f, 0.62f, -1f, -1.5f, -0.5f))
+            } else{
+                set(ColorAttribute(ColorAttribute.AmbientLight, 0.6f, 0.6f, 0.65f, 1f))
+                add(DirectionalLight().set(0.9f, 0.85f, 0.75f, -1f, -1.5f, -0.5f))
+            }
         }
 
         buildStreet()
@@ -199,7 +213,6 @@ class TaxiGame(
             centrePieces.add(instance)
         }
 
-        // Bridge the gap between the road tiles and mark the centre line.
         addCentre(builder.createBox(2.42f, 0.02f, 180f, paint("55595C"), attributes), 0.092f)
         addCentre(builder.createBox(0.10f, 0.008f, 180f, paint("E9D688"), attributes), 0.108f)
 
@@ -218,9 +231,31 @@ class TaxiGame(
             place(crown, x, 3.0f, z - 4f, 0f, 0.85f)
         }
 
-        // Amber means pickup. Green means drop-off.
+        //
         place(pickupPost, 13.3f, 0.8f, PICKUP_Z, 0f, 1f)
         place(dropoffPost, 13.3f, 0.8f, DROPOFF_Z, 0f, 1f)
+        fun makeBayStripe(hex: String): Model{
+            val color = Color.valueOf(hex)
+            val material = paint(hex)
+
+            material.set(
+                ColorAttribute.createEmissive(color.r * 0.35f, color.g * 0.35f, color.b * 0.35f, 1f
+                )
+            )
+            return builder.createBox(2.2f, 0.012f, 0.8f, material, attributes)
+                .also{sceneryModels.add(it)}
+        }
+
+        val yellowStripe = makeBayStripe("FFD21A")
+        val greenStripe = makeBayStripe("36E277")
+
+        for(offset in listOf(-3f, 3f)){
+            place(yellowStripe,10.9f, 0.022f, PICKUP_Z + offset, 0f, 1f)
+        }
+
+        for(offset in listOf(-3f, 0f, 3f)){
+            place(greenStripe, 10.9f, 0.022f, DROPOFF_Z + offset, 0f, 1f)
+        }
     }
 
     private fun load(path: String): Model {
@@ -257,6 +292,9 @@ class TaxiGame(
         score = 0f
         bayTime = 0f
         deliveredFares = 0
+        pickedUp = 0
+        passengerSeconds = 0f
+        satisfactionTotal =0
         tiltNeutral = null
         filteredTilt = 0f
         passengerOnboard = false
@@ -314,14 +352,24 @@ class TaxiGame(
         updateFare(dt, if (passengerOnboard) dropoffZ else pickupZ)
     }
 
-    private fun updateFare(dt: Float, targetZ: Float) {
+    private fun updateFare(dt: Float, targetZ: Float){
+        if(passengerOnboard) passengerSeconds += dt
+
         val inBay = taxiX >= 10.1f && abs(targetZ) <= 4.5f
 
-        // Stay in the correct bay at a crawl while the passenger gets in or out.
-        bayTime = if (inBay && speed <= 3.5f) bayTime + dt else 0f
-        if (bayTime < 1.5f) return
+        bayTime = if(inBay && speed <= 3.5f) bayTime + dt else 0f
+        if(bayTime<1.5f) return
 
-        if (passengerOnboard) deliveredFares++
+        if(passengerOnboard){
+            val lateSeconds = (passengerSeconds -15f).coerceAtLeast(0f)
+            val rating = (100 - (lateSeconds * 4f).toInt()).coerceAtLeast(0)
+            satisfactionTotal += rating
+            deliveredFares++
+        }else{
+            pickedUp++
+            passengerSeconds = 0f
+        }
+
         passengerOnboard = !passengerOnboard
         bayTime = 0f
     }
@@ -393,14 +441,21 @@ class TaxiGame(
     }
 
     override fun render() {
-        if (gameOver) {
-            if (hud.wantsRetry()) resetRun()
-        } else {
-            // Cap the time step so a slow frame doesn't cause a big jump.
+        if(!gameOver){
             updateRun(Gdx.graphics.deltaTime.coerceAtMost(0.05f))
+
+            if(gameOver){
+                val satisfaction = if (deliveredFares == 0) -1 else satisfactionTotal / deliveredFares
+                resultListener.onRunFinished(score.toInt(), pickedUp, deliveredFares, satisfaction)
+            }
         }
 
-        ScreenUtils.clear(0.62f, 0.78f, 0.92f, 1f, true)
+//        ScreenUtils.clear(0.62f, 0.78f, 0.92f, 1f, true)
+        if(nightCity){
+            ScreenUtils.clear(0.05f, 0.09f, 0.19f, 1f, true)
+        }else{
+            ScreenUtils.clear(0.62f, 0.78f, 0.92f, 1f, true)
+        }
         batch.begin(camera)
         batch.render(groundInstance, lighting)
         for (piece in centrePieces) batch.render(piece, lighting)
