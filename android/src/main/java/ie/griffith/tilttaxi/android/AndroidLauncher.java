@@ -13,6 +13,19 @@ public class AndroidLauncher extends AndroidApplication {
         super.onCreate(savedInstanceState);
         AndroidApplicationConfiguration configuration = new AndroidApplicationConfiguration();
         configuration.useImmersiveMode = true; // Recommended, but not required.
-        initialize(new TaxiGame(), configuration);
+
+        SettingsStore settings = new SettingsStore(this);
+        boolean busyTraffic = getSharedPreferences("difficulty", MODE_PRIVATE)
+            .getInt("traffic", 0) == 1;
+
+        configuration.useAccelerometer = settings.getUseTilt();
+
+//        initialize(new TaxiGame(), configuration);
+        initialize(new TaxiGame(
+            busyTraffic,
+            settings.getUseTilt(),
+            settings.getSensitivityLevel(),
+            settings.getFlipPedals()
+        ), configuration);
     }
 }
